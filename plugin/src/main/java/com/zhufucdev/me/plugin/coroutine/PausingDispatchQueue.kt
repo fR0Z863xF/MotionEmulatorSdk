@@ -5,6 +5,7 @@
 package com.zhufucdev.me.plugin.coroutine
 
 import kotlinx.coroutines.CoroutineDispatcher
+import java.util.ArrayDeque
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
@@ -32,7 +33,7 @@ class PausingDispatchQueue : AbstractCoroutineContextElement(Key), PausingHandle
     }
 
     private fun dispatchNext() {
-        val resumer = queue.removeFirstOrNull() ?: return
+        val resumer = queue.pollFirst() ?: return
         resumer.dispatch()
     }
 

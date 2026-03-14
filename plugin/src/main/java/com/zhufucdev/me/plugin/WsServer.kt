@@ -30,8 +30,11 @@ import io.ktor.websocket.readBytes
 import io.ktor.websocket.send
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.ClosedReceiveChannelException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.protobuf.ProtoBuf
 import java.security.SecureRandom
@@ -78,7 +81,6 @@ suspend fun WsServer.connect(id: String, block: suspend ServerScope.() -> Unit):
 
                 install(WebSockets) {
                     contentConverter = KotlinxWebsocketSerializationConverter(ProtoBuf)
-                    maxFrameSize = Long.MAX_VALUE
                 }
 
                 engine {
@@ -98,7 +100,7 @@ suspend fun WsServer.connect(id: String, block: suspend ServerScope.() -> Unit):
         client.get {
             urlTo(this@connect) {
                 protocol = if (useTls) URLProtocol.HTTPS else URLProtocol.HTTP
-                path("current")
+                path("current", id)
             }
         }
     }
@@ -144,7 +146,8 @@ suspend fun WsServer.connect(id: String, block: suspend ServerScope.() -> Unit):
                 try {
                     var worker = launchWorker(emulation, block)
                     while (true) {
-                        when (val state = receiveCommand()) {
+                        val state = receiveCommand() ?: break
+                        when (state) {
                             AgentState.CANCELED -> {
                                 worker.cancelAndJoin()
                             }
@@ -196,9 +199,37 @@ suspend fun WsServer.connect(id: String, block: suspend ServerScope.() -> Unit):
     }
 }
 
-private suspend fun WebSocketSession.receiveCommand(): AgentState {
-    val req = incoming.receive()
-    return AgentState.values()[req.readBytes().first().toInt()]
+private suspend fun WebSocketSession.receiveCommand(): AgentState? {
+    while (true) {
+        val req = try {
+            incoming.receive()
+        } catch (_: ClosedReceiveChannelException) {
+            return null
+        }
+        when (req) {
+            is io.ktor.websocket.Frame.Binary -> {
+                val bytes = req.readBytes()
+                if (bytes.isEmpty()) {
+                    Log.w("WsServer", "Ignore empty binary frame")
+                    continue
+                }
+                val idx = bytes.first().toInt()
+                val states = AgentState.values()
+                if (idx !in states.indices) {
+                    Log.w("WsServer", "Ignore invalid state index: $idx")
+                    continue
+                }
+                return states[idx]
+            }
+
+            is io.ktor.websocket.Frame.Text -> {
+                Log.w("WsServer", "Ignore unexpected text frame")
+            }
+
+            is io.ktor.websocket.Frame.Ping, is io.ktor.websocket.Frame.Pong -> Unit
+            is io.ktor.websocket.Frame.Close -> return null
+        }
+    }
 }
 
 private fun DefaultClientWebSocketSession.launchWorker(
@@ -206,6 +237,7 @@ private fun DefaultClientWebSocketSession.launchWorker(
     block: suspend (ServerScope) -> Unit
 ): PausingJob = launchPausing {
     val context = currentCoroutineContext()
+    val sendLock = Mutex()
     val scope = object : ServerScope {
         private var started = false
         override val emulation = Optional.of(emulation)
@@ -214,13 +246,17 @@ private fun DefaultClientWebSocketSession.launchWorker(
             get() = context
 
         override suspend fun sendStarted(info: EmulationInfo) {
-            sendSerialized(info)
-            started = true
+            sendLock.withLock {
+                sendSerialized(info)
+                started = true
+            }
         }
 
         override suspend fun sendProgress(intermediate: Intermediate) {
             if (!started) throw IllegalStateException("Sending progress before start")
-            sendSerialized(intermediate)
+            sendLock.withLock {
+                sendSerialized(intermediate)
+            }
         }
 
         override suspend fun close() {
@@ -230,9 +266,13 @@ private fun DefaultClientWebSocketSession.launchWorker(
 
     try {
         block.invoke(scope)
-        send(byteArrayOf(0x7f)) // this is signal completion
+        sendLock.withLock {
+            send(byteArrayOf(0x7f)) // this is signal completion
+        }
     } catch (e: Exception) {
-        send(byteArrayOf(-0x7f)) // this is signal failure
+        sendLock.withLock {
+            send(byteArrayOf(-0x7f)) // this is signal failure
+        }
         Log.w("WsServer", "Worker finished exceptionally", e)
     }
 }

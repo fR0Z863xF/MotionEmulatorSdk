@@ -40,6 +40,7 @@ abstract class AbstractScheduler {
         private set
 
     private var loopStart = 0L
+    protected var loopIndex: Int = 0
     val loopElapsed get() = SystemClock.elapsedRealtime() - loopStart
     protected val loopProgress get() = (loopElapsed / duration / 1000).toFloat()
 
@@ -65,10 +66,31 @@ abstract class AbstractScheduler {
 
         satellites = emulation.satelliteCount
 
+        val resume = emulation.resume
+        val resumeLoop = resume?.loopIndex?.coerceIn(0, (emulation.repeat - 1).coerceAtLeast(0))
+        var resumeConsumed = resumeLoop == null
+        val resumeElapsed = resume?.let {
+            if (it.elapsed > 0) {
+                it.elapsed
+            } else if (duration > 0 && it.progress > 0) {
+                duration * it.progress
+            } else {
+                0.0
+            }
+        } ?: 0.0
+
         sendStarted(EmulationInfo(duration, length, packageName))
         onEmulationStarted(emulation)
         for (i in 0 until emulation.repeat) {
+            if (!resumeConsumed && resumeLoop != null && i < resumeLoop) {
+                continue
+            }
+            loopIndex = i
             loopStart = SystemClock.elapsedRealtime()
+            if (!resumeConsumed && resumeLoop == i && resume != null) {
+                loopStart -= (resumeElapsed * 1000).toLong()
+                resumeConsumed = true
+            }
             coroutineScope {
                 launch {
                     startStepsEmulation(emulation.motion, emulation.velocity)

@@ -1,9 +1,10 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
 plugins {
     alias(libs.plugins.androidLibrary)
     alias(libs.plugins.kotlinAndroid)
     alias(libs.plugins.kotlinSerialization)
     `maven-publish`
-    signing
 }
 
 version = rootProject.version
@@ -11,11 +12,11 @@ group = "com.zhufucdev.me"
 
 android {
     namespace = "com.zhufucdev.me"
-    compileSdk = 34
+    compileSdk = 36
 
     defaultConfig {
-        minSdk = 24
 
+        minSdk = 30
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         consumerProguardFiles("consumer-rules.pro")
     }
@@ -32,8 +33,10 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
+    kotlin {
+        compilerOptions {
+            jvmTarget.set(JvmTarget.JVM_17)
+        }
     }
 
     publishing {
@@ -58,8 +61,5 @@ dependencies {
     androidTestImplementation(libs.espresso)
 }
 
-publish {
-    signing {
-        sign(publications.getAt(it))
-    }
-}
+publish { _ -> }
+

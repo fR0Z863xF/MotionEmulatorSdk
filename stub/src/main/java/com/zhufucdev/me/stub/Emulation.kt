@@ -12,6 +12,13 @@ import kotlinx.serialization.encoding.decodeStructure
 import kotlinx.serialization.encoding.encodeStructure
 import kotlinx.serialization.serializer
 
+@Serializable
+data class EmulationResume(
+    val loopIndex: Int,
+    val progress: Float,
+    val elapsed: Double,
+)
+
 @Serializable(EmulationSerializer::class)
 data class Emulation(
     val trace: Box<Trace>,
@@ -19,7 +26,8 @@ data class Emulation(
     val cells: Box<CellTimeline>,
     val velocity: Double,
     val repeat: Int,
-    val satelliteCount: Int
+    val satelliteCount: Int,
+    val resume: EmulationResume? = null,
 )
 
 class EmulationSerializer : KSerializer<Emulation> {
@@ -31,6 +39,7 @@ class EmulationSerializer : KSerializer<Emulation> {
             element("velocity", serialDescriptor<Double>())
             element("repeat", serialDescriptor<Int>())
             element("satellites", serialDescriptor<Int>())
+            element("resume", serialDescriptor<EmulationResume>(), isOptional = true)
         }
 
     override fun deserialize(decoder: Decoder): Emulation = decoder.decodeStructure(descriptor) {
@@ -40,6 +49,7 @@ class EmulationSerializer : KSerializer<Emulation> {
         var velocity: Double? = null
         var repeat: Int? = null
         var satellites: Int? = null
+        var resume: EmulationResume? = null
 
         loop@ while (true) {
             when (val index = decodeElementIndex(descriptor)) {
@@ -54,6 +64,7 @@ class EmulationSerializer : KSerializer<Emulation> {
                 3 -> velocity = decodeDoubleElement(descriptor, index)
                 4 -> repeat = decodeIntElement(descriptor, index)
                 5 -> satellites = decodeIntElement(descriptor, index)
+                6 -> resume = decodeSerializableElement(descriptor, index, serializer())
             }
         }
 
@@ -62,7 +73,7 @@ class EmulationSerializer : KSerializer<Emulation> {
         requireNotNull(repeat)
         requireNotNull(satellites)
 
-        Emulation(trace, motion, cells, velocity, repeat, satellites)
+        Emulation(trace, motion, cells, velocity, repeat, satellites, resume)
     }
 
     override fun serialize(encoder: Encoder, value: Emulation) =
@@ -73,5 +84,8 @@ class EmulationSerializer : KSerializer<Emulation> {
             encodeDoubleElement(descriptor, 3, value.velocity)
             encodeIntElement(descriptor, 4, value.repeat)
             encodeIntElement(descriptor, 5, value.satelliteCount)
+            value.resume?.let {
+                encodeSerializableElement(descriptor, 6, serializer(), it)
+            }
         }
 }

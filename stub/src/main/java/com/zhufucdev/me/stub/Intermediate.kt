@@ -15,7 +15,12 @@ import kotlinx.serialization.encoding.*
  * @param progress [0, 1] progress of current loop
  */
 @Serializable(IntermediateSerializer::class)
-data class Intermediate(val location: Point, val elapsed: Double, val progress: Float)
+data class Intermediate(
+    val location: Point,
+    val elapsed: Double,
+    val progress: Float,
+    val loopIndex: Int = 0,
+)
 
 @Serializable
 data class EmulationInfo(val duration: Double, val length: Double, val owner: String)
@@ -35,6 +40,7 @@ class IntermediateSerializer : KSerializer<Intermediate> {
             element("location", pointSerializer.descriptor)
             element("elapsed", serialDescriptor<Double>())
             element("progress", serialDescriptor<Float>())
+            element("loopIndex", serialDescriptor<Int>(), isOptional = true)
         }
     }
 
@@ -42,16 +48,18 @@ class IntermediateSerializer : KSerializer<Intermediate> {
         var point: Point? = null
         var elapsed: Double? = null
         var progress: Float? = null
+        var loopIndex = 0
         while (true) {
             when (val index = decodeElementIndex(descriptor)) {
                 CompositeDecoder.DECODE_DONE -> break
                 0 -> point = decodeSerializableElement(descriptor, index, pointSerializer)
                 1 -> elapsed = decodeDoubleElement(descriptor, index)
                 2 -> progress = decodeFloatElement(descriptor, index)
+                3 -> loopIndex = decodeIntElement(descriptor, index)
             }
         }
         if (point == null || elapsed == null || progress == null) error("corrupt data")
-        Intermediate(point, elapsed, progress)
+        Intermediate(point, elapsed, progress, loopIndex)
     }
 
     override fun serialize(encoder: Encoder, value: Intermediate) =
@@ -59,5 +67,8 @@ class IntermediateSerializer : KSerializer<Intermediate> {
             encodeSerializableElement(descriptor, 0, pointSerializer, value.location)
             encodeDoubleElement(descriptor, 1, value.elapsed)
             encodeFloatElement(descriptor, 2, value.progress)
+            if (value.loopIndex != 0) {
+                encodeIntElement(descriptor, 3, value.loopIndex)
+            }
         }
 }

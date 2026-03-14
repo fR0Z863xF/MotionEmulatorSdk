@@ -31,6 +31,7 @@ import com.highcapable.yukihookapi.hook.type.android.ActivityClass
 import com.highcapable.yukihookapi.hook.type.android.BundleClass
 import com.highcapable.yukihookapi.hook.type.java.BooleanType
 import com.highcapable.yukihookapi.hook.type.java.DoubleType
+import com.highcapable.yukihookapi.hook.type.java.FloatType
 import com.highcapable.yukihookapi.hook.type.java.IntType
 import com.highcapable.yukihookapi.hook.type.java.StringClass
 import com.highcapable.yukihookapi.hook.type.java.UnitType
@@ -50,6 +51,9 @@ import kotlin.reflect.jvm.isAccessible
 class LocationHooker(private val scheduler: XposedScheduler) : YukiBaseHooker() {
     companion object {
         private const val TAG = "LocationHook"
+        private const val STRONG_GNSS_CN0 = 45f
+        private const val STRONG_GPS_SNR = 42f
+        private const val STRONG_ELEVATION_BASE = 50f
     }
 
     private var lastLocation = scheduler.location to System.currentTimeMillis()
@@ -141,7 +145,13 @@ class LocationHooker(private val scheduler: XposedScheduler) : YukiBaseHooker() 
                 returnType = classOf<WifiInfo>()
             }
                 .hook {
-                    replaceTo(null)
+                    val wi = WifiInfo.Builder()
+                        .setNetworkId(-1)
+                        .setRssi(-127)
+                        .setSsid(byteArrayOf())
+                        .setBssid("02:00:00:00:00:00")
+                        .build()
+                    replaceTo(wi)
                 }
         }
 
@@ -190,7 +200,7 @@ class LocationHooker(private val scheduler: XposedScheduler) : YukiBaseHooker() 
                 returnType = StringClass
             }
                 .hook {
-                    replaceTo("00-00-00-00-00-00-00-00")
+                    replaceTo("02:00:00:00:00:00")
                 }
 
             method {
@@ -199,7 +209,16 @@ class LocationHooker(private val scheduler: XposedScheduler) : YukiBaseHooker() 
                 returnType = StringClass
             }
                 .hook {
-                    replaceTo("00-00-00-00-00-00-00-00")
+                    replaceTo("02:00:00:00:00:00")
+                }
+
+            method {
+                name = "getIpAddress"
+                emptyParam()
+                returnType = IntType
+            }
+                .hook {
+                    replaceTo(0)
                 }
         }
     }
@@ -228,6 +247,77 @@ class LocationHooker(private val scheduler: XposedScheduler) : YukiBaseHooker() 
                 .hook {
                     replaceAny {
                         scheduler.location.android(speed = estimatedSpeed)
+                    }
+                }
+
+            method {
+                name = "isProviderEnabled"
+                param(StringClass)
+                returnType = BooleanType
+            }
+                .hook {
+                    replaceAny {
+                        val provider = args(0).string()
+                        YLog.info(tag = TAG, msg = "isProviderEnabled($provider)")
+                        when (provider) {
+                            LocationManager.GPS_PROVIDER, LocationManager.PASSIVE_PROVIDER -> true
+                            else -> callOriginal()
+                        }
+                    }
+                }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                method {
+                    name = "hasProvider"
+                    param(StringClass)
+                    returnType = BooleanType
+                }
+                    .hook {
+                        replaceAny {
+                            val provider = args(0).string()
+                            YLog.info(tag = TAG, msg = "hasProvider($provider)")
+                            when (provider) {
+                                LocationManager.GPS_PROVIDER, LocationManager.PASSIVE_PROVIDER -> true
+                                else -> callOriginal()
+                            }
+                        }
+                    }
+            }
+
+            method {
+                name = "getAllProviders"
+                emptyParam()
+                returnType = classOf<List<String>>()
+            }
+                .hook {
+                    after {
+                        val providers = (result as? List<*>)
+                            ?.filterIsInstance<String>()
+                            ?.toMutableList()
+                            ?: mutableListOf()
+                        if (LocationManager.GPS_PROVIDER !in providers) providers += LocationManager.GPS_PROVIDER
+                        if (LocationManager.PASSIVE_PROVIDER !in providers) providers += LocationManager.PASSIVE_PROVIDER
+                        YLog.info(tag = TAG, msg = "getAllProviders -> $providers")
+                        result = providers
+                    }
+                }
+
+            method {
+                name = "getProviders"
+                param(BooleanType)
+                returnType = classOf<List<String>>()
+            }
+                .hook {
+                    after {
+                        val enabledOnly = args(0).boolean()
+                        val providers = (result as? List<*>)
+                            ?.filterIsInstance<String>()
+                            ?.toMutableList()
+                            ?: mutableListOf()
+                        if (LocationManager.GPS_PROVIDER !in providers) providers += LocationManager.GPS_PROVIDER
+                        if (LocationManager.PASSIVE_PROVIDER !in providers) providers += LocationManager.PASSIVE_PROVIDER
+                        YLog.info(tag = TAG, msg = "getProviders(enabledOnly=$enabledOnly) -> $providers")
+                        result = providers
                     }
                 }
 
@@ -293,8 +383,9 @@ class LocationHooker(private val scheduler: XposedScheduler) : YukiBaseHooker() 
                         method7.isAccessible = true
 
                         val prns = IntArray(scheduler.satellites) { it }
-                        val ones = FloatArray(scheduler.satellites) { 1f }
-                        val zeros = FloatArray(scheduler.satellites) { 0f }
+                        val snrs = FloatArray(scheduler.satellites) { STRONG_GPS_SNR + (it % 4) }
+                        val elevations = FloatArray(scheduler.satellites) { STRONG_ELEVATION_BASE + (it % 20) }
+                        val azimuths = FloatArray(scheduler.satellites) { ((it * 47) % 360).toFloat() }
                         val ephemerisMask = 0x1f
                         val almanacMask = 0x1f
 
@@ -305,9 +396,9 @@ class LocationHooker(private val scheduler: XposedScheduler) : YukiBaseHooker() 
                             info,
                             scheduler.satellites,
                             prns,
-                            ones,
-                            zeros,
-                            zeros,
+                            snrs,
+                            elevations,
+                            azimuths,
                             ephemerisMask,
                             almanacMask,
                             usedInFixMask
@@ -341,10 +432,15 @@ class LocationHooker(private val scheduler: XposedScheduler) : YukiBaseHooker() 
                             return@replaceAny callOriginal()
                         }
                         val listener = args(0).cast<GpsStatus.Listener>()
+                        YLog.info(tag = TAG, msg = "GpsStatus listener registered: ${listener != null}")
                         listener?.onGpsStatusChanged(GpsStatus.GPS_EVENT_STARTED)
                         listener?.onGpsStatusChanged(GpsStatus.GPS_EVENT_FIRST_FIX)
                         timer(name = "satellite heartbeat", period = 1000) {
-                            listener?.onGpsStatusChanged(GpsStatus.GPS_EVENT_SATELLITE_STATUS)
+                            runCatching {
+                                listener?.onGpsStatusChanged(GpsStatus.GPS_EVENT_SATELLITE_STATUS)
+                            }.onFailure {
+                                YLog.error(tag = TAG, msg = "GpsStatus satellite heartbeat failed", e = it)
+                            }
                         }
                         true
                     }
@@ -390,10 +486,53 @@ class LocationHooker(private val scheduler: XposedScheduler) : YukiBaseHooker() 
                         }
 
                         val callback = args(1).cast<GnssStatus.Callback>()
-                        callback?.onStarted()
-                        callback?.onFirstFix(1000 + Random.nextInt(-500, 500))
+                        YLog.info(tag = TAG, msg = "GnssStatus callback(Executor) registered: ${callback != null}")
+                        runCatching {
+                            callback?.onStarted()
+                            callback?.onFirstFix(1000 + Random.nextInt(-500, 500))
+                        }.onFailure {
+                            YLog.error(tag = TAG, msg = "GnssStatus initial callback(Executor) failed", e = it)
+                        }
                         timer(name = "satellite heartbeat", period = 1000) {
-                            callback?.onSatelliteStatusChanged(fakeGnssStatus ?: return@timer)
+                            runCatching {
+                                val status = fakeGnssStatus ?: return@timer
+                                YLog.info(tag = TAG, msg = "Deliver GnssStatus heartbeat(Executor), satellites=${status.satelliteCount}")
+                                callback?.onSatelliteStatusChanged(status)
+                            }.onFailure {
+                                YLog.error(tag = TAG, msg = "GnssStatus heartbeat(Executor) failed", e = it)
+                            }
+                        }
+                        true
+                    }
+                }
+
+            method {
+                name = "registerGnssStatusCallback"
+                param(classOf<GnssStatus.Callback>(), classOf<Handler>())
+                returnType = BooleanType
+            }
+                .hook {
+                    replaceAny {
+                        if (scheduler.satellites <= 0) {
+                            return@replaceAny callOriginal()
+                        }
+
+                        val callback = args(0).cast<GnssStatus.Callback>()
+                        YLog.info(tag = TAG, msg = "GnssStatus callback(Handler) registered: ${callback != null}")
+                        runCatching {
+                            callback?.onStarted()
+                            callback?.onFirstFix(1000 + Random.nextInt(-500, 500))
+                        }.onFailure {
+                            YLog.error(tag = TAG, msg = "GnssStatus initial callback(Handler) failed", e = it)
+                        }
+                        timer(name = "satellite heartbeat", period = 1000) {
+                            runCatching {
+                                val status = fakeGnssStatus ?: return@timer
+                                YLog.info(tag = TAG, msg = "Deliver GnssStatus heartbeat(Handler), satellites=${status.satelliteCount}")
+                                callback?.onSatelliteStatusChanged(status)
+                            }.onFailure {
+                                YLog.error(tag = TAG, msg = "GnssStatus heartbeat(Handler) failed", e = it)
+                            }
                         }
                         true
                     }
@@ -462,6 +601,90 @@ class LocationHooker(private val scheduler: XposedScheduler) : YukiBaseHooker() 
                     replaceAny {
                         if (scheduler.satellites <= 0) callOriginal()
                         else true
+                    }
+                }
+
+            method {
+                name = "getSatelliteCount"
+                emptyParam()
+                returnType = IntType
+            }
+                .hook {
+                    replaceAny {
+                        if (scheduler.satellites <= 0) callOriginal()
+                        else scheduler.satellites.also {
+                            YLog.info(tag = TAG, msg = "GnssStatus.getSatelliteCount -> $it")
+                        }
+                    }
+                }
+
+            method {
+                name = "getCn0DbHz"
+                param(IntType)
+                returnType = FloatType
+            }
+                .hook {
+                    replaceAny {
+                        if (scheduler.satellites <= 0) callOriginal()
+                        else (STRONG_GNSS_CN0 + (args(0).int() % 4)).also {
+                            YLog.info(tag = TAG, msg = "GnssStatus.getCn0DbHz(${args(0).int()}) -> $it")
+                        }
+                    }
+                }
+
+            method {
+                name = "getElevationDegrees"
+                param(IntType)
+                returnType = FloatType
+            }
+                .hook {
+                    replaceAny {
+                        if (scheduler.satellites <= 0) callOriginal()
+                        else (STRONG_ELEVATION_BASE + (args(0).int() % 20)).also {
+                            YLog.info(tag = TAG, msg = "GnssStatus.getElevationDegrees(${args(0).int()}) -> $it")
+                        }
+                    }
+                }
+
+            method {
+                name = "getAzimuthDegrees"
+                param(IntType)
+                returnType = FloatType
+            }
+                .hook {
+                    replaceAny {
+                        if (scheduler.satellites <= 0) callOriginal()
+                        else (((args(0).int() * 47) % 360).toFloat()).also {
+                            YLog.info(tag = TAG, msg = "GnssStatus.getAzimuthDegrees(${args(0).int()}) -> $it")
+                        }
+                    }
+                }
+
+            method {
+                name = "hasEphemerisData"
+                param(IntType)
+                returnType = BooleanType
+            }
+                .hook {
+                    replaceAny {
+                        if (scheduler.satellites <= 0) callOriginal()
+                        else true.also {
+                            YLog.info(tag = TAG, msg = "GnssStatus.hasEphemerisData(${args(0).int()}) -> $it")
+                        }
+                    }
+                }
+
+            method {
+                name = "hasAlmanacData"
+                param(IntType)
+                returnType = BooleanType
+            }
+                .hook {
+                    replaceAny {
+                        if (scheduler.satellites <= 0) callOriginal()
+                        else true.also {
+                            YLog.info(tag = TAG, msg = "GnssStatus.hasAlmanacData(${args(0).int()}) -> $it")
+                        }
                     }
                 }
         }
@@ -676,24 +899,32 @@ class LocationHooker(private val scheduler: XposedScheduler) : YukiBaseHooker() 
     private val fakeGnssStatus: GnssStatus?
         get() {
             val svid = IntArray(scheduler.satellites) { it }
-            val zeros = FloatArray(scheduler.satellites) { 0f }
-            val ones = FloatArray(scheduler.satellites) { 1f }
+            val cn0 = FloatArray(scheduler.satellites) { STRONG_GNSS_CN0 + (it % 4) }
+            val elevations = FloatArray(scheduler.satellites) { STRONG_ELEVATION_BASE + (it % 20) }
+            val azimuths = FloatArray(scheduler.satellites) { ((it * 47) % 360).toFloat() }
 
             val constructor = GnssStatus::class.constructors.firstOrNull { it.parameters.size >= 6 }
             if (constructor == null) {
                 YLog.error(tag = TAG, msg = "GnssStatus constructor not available")
                 return null
             }
+            YLog.info(tag = TAG, msg = "Using GnssStatus constructor with ${constructor.parameters.size} params")
 
             val constructorArgs = Array(constructor.parameters.size) { index ->
                 when (index) {
                     0 -> scheduler.satellites
                     1 -> svid
-                    2 -> ones
-                    else -> zeros
+                    2 -> cn0
+                    3 -> elevations
+                    4 -> azimuths
+                    else -> FloatArray(scheduler.satellites) { 0f }
                 }
             }
-            return constructor.call(*constructorArgs)
+            return runCatching {
+                constructor.call(*constructorArgs)
+            }.onFailure {
+                YLog.error(tag = TAG, msg = "Failed to construct fake GnssStatus", e = it)
+            }.getOrNull()
         }
 
     private val fakeSatellites: Iterable<GpsSatellite> =
@@ -709,9 +940,9 @@ class LocationHooker(private val scheduler: XposedScheduler) : YukiBaseHooker() 
                 listOf("mValid", "mHasEphemeris", "mHasAlmanac", "mUsedInFix").forEach {
                     clz.field { name = it }.get(instance).setTrue()
                 }
-                listOf("mSnr", "mElevation", "mAzimuth").forEach {
-                    clz.field { name = it }.get(instance).set(1F)
-                }
+                clz.field { name = "mSnr" }.get(instance).set(STRONG_GPS_SNR + (i % 4))
+                clz.field { name = "mElevation" }.get(instance).set(STRONG_ELEVATION_BASE + (i % 20))
+                clz.field { name = "mAzimuth" }.get(instance).set(((i * 47) % 360).toFloat())
                 add(instance)
             }
         }

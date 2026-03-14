@@ -79,7 +79,8 @@ abstract class XposedScheduler : AbstractScheduler() {
         get() = Intermediate(
             progress = loopProgress,
             location = location,
-            elapsed = loopElapsed / 1000.0
+            elapsed = loopElapsed / 1000.0,
+            loopIndex = loopIndex,
         )
 
     val location get() = mLocation ?: Point.zero
