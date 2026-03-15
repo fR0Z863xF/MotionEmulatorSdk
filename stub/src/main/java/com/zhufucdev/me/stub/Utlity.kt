@@ -12,9 +12,23 @@ fun Point.offsetFixed(): Point =
     with(if (coordinateSystem == CoordinateSystem.GCJ02) MapProjector else BypassProjector) { toIdeal() }
         .toPoint(CoordinateSystem.WGS84)
 
+fun Point.toCoordinateSystem(target: CoordinateSystem): Point {
+    if (coordinateSystem == target) return this
+    return when (target) {
+        CoordinateSystem.WGS84 ->
+            with(if (coordinateSystem == CoordinateSystem.GCJ02) MapProjector else BypassProjector) { toIdeal() }
+                .toPoint(CoordinateSystem.WGS84)
+
+        CoordinateSystem.GCJ02 ->
+            with(if (coordinateSystem == CoordinateSystem.WGS84) MapProjector else BypassProjector) { toTarget() }
+                .toPoint(CoordinateSystem.GCJ02)
+    }
+}
+
 fun Point.android(
     provider: String = LocationManager.GPS_PROVIDER,
     speed: Float = 0F,
+    targetCoordinateSystem: CoordinateSystem = CoordinateSystem.WGS84,
 ): Location {
     val result = Location(provider).apply {
         // fake some data
@@ -36,7 +50,7 @@ fun Point.android(
     }
 
 
-    val fixed = offsetFixed()
+    val fixed = toCoordinateSystem(targetCoordinateSystem)
     result.latitude = fixed.latitude
     result.longitude = fixed.longitude
     result.speed = speed
