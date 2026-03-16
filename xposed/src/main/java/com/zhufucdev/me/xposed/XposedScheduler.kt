@@ -12,6 +12,7 @@ import com.zhufucdev.me.stub.Box
 import com.zhufucdev.me.stub.CellMoment
 import com.zhufucdev.me.stub.CellTimeline
 import com.zhufucdev.me.stub.Intermediate
+import com.zhufucdev.me.stub.BypassProjector
 import com.zhufucdev.me.stub.MapProjector
 import com.zhufucdev.me.stub.Method
 import com.zhufucdev.me.stub.Motion
@@ -135,13 +136,20 @@ abstract class XposedScheduler : AbstractScheduler() {
 
     override suspend fun ServerScope.startTraceEmulation(trace: Box<Trace>) {
         if (trace.status == Toggle.PRESENT) {
-            val salted = trace.value!!.generateSaltedTrace()
-            var traceInterp = salted.at(0F, MapProjector)
+            val traceValue = trace.value!!
+            val salted = traceValue.generateSaltedTrace()
+            val projector = if (traceValue.coordinateSystem == com.zhufucdev.me.stub.CoordinateSystem.GCJ02) {
+                MapProjector
+            } else {
+                BypassProjector
+            }
+            var traceInterp = salted.at(0F, projector)
             while (isWorking && loopProgress <= 1) {
-                val interp = salted.at(loopProgress, MapProjector, traceInterp)
+                val interp = salted.at(loopProgress, projector, traceInterp)
                 traceInterp = interp
-                mLocation = interp.point.toPoint(trace.value!!.coordinateSystem)
-                locationHooker.raise(interp.point.toPoint())
+                val locationPoint = interp.point.toPoint(traceValue.coordinateSystem)
+                mLocation = locationPoint
+                locationHooker.raise(locationPoint)
 
                 sendProgress(intermediate)
                 delay(1000)

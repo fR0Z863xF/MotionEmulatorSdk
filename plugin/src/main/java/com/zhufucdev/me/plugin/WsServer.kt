@@ -24,10 +24,10 @@ import io.ktor.http.path
 import io.ktor.serialization.kotlinx.KotlinxWebsocketSerializationConverter
 import io.ktor.serialization.kotlinx.protobuf.protobuf
 import io.ktor.websocket.CloseReason
+import io.ktor.websocket.Frame
 import io.ktor.websocket.WebSocketSession
 import io.ktor.websocket.close
 import io.ktor.websocket.readBytes
-import io.ktor.websocket.send
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.ClosedReceiveChannelException
@@ -45,6 +45,8 @@ import kotlin.coroutines.CoroutineContext
 data class WsServer(val host: String = "localhost", val port: Int, val useTls: Boolean) {
     internal var previousConnection: HttpClient? = null
 }
+
+private const val WS_PING_INTERVAL_SECONDS = 15L
 
 interface ServerScope : CoroutineScope {
     val emulation: Optional<Emulation>
@@ -84,6 +86,9 @@ suspend fun WsServer.connect(id: String, block: suspend ServerScope.() -> Unit):
                 }
 
                 engine {
+                    config {
+                        pingInterval(WS_PING_INTERVAL_SECONDS, java.util.concurrent.TimeUnit.SECONDS)
+                    }
                     // disable certificate verification
                     if (useTls) {
                         val context = SSLContext.getInstance("SSL")
@@ -227,7 +232,10 @@ private suspend fun WebSocketSession.receiveCommand(): AgentState? {
             }
 
             is io.ktor.websocket.Frame.Ping, is io.ktor.websocket.Frame.Pong -> Unit
-            is io.ktor.websocket.Frame.Close -> return null
+            is io.ktor.websocket.Frame.Close -> {
+                Log.w("WsServer", "Received close frame from server: ${req.readBytes().contentToString()}")
+                return null
+            }
         }
     }
 }
@@ -267,11 +275,11 @@ private fun DefaultClientWebSocketSession.launchWorker(
     try {
         block.invoke(scope)
         sendLock.withLock {
-            send(byteArrayOf(0x7f)) // this is signal completion
+            send(Frame.Binary(true, byteArrayOf(0x7f))) // this is signal completion
         }
     } catch (e: Exception) {
         sendLock.withLock {
-            send(byteArrayOf(-0x7f)) // this is signal failure
+            send(Frame.Binary(true, byteArrayOf(-0x7f))) // this is signal failure
         }
         Log.w("WsServer", "Worker finished exceptionally", e)
     }

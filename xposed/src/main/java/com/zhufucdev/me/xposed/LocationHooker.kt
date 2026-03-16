@@ -35,10 +35,11 @@ import com.highcapable.yukihookapi.hook.type.java.FloatType
 import com.highcapable.yukihookapi.hook.type.java.IntType
 import com.highcapable.yukihookapi.hook.type.java.StringClass
 import com.highcapable.yukihookapi.hook.type.java.UnitType
+import com.zhufucdev.me.stub.CoordinateSystem
 import com.zhufucdev.me.stub.Point
 import com.zhufucdev.me.stub.android
 import com.zhufucdev.me.stub.estimateSpeed
-import com.zhufucdev.me.stub.offsetFixed
+import com.zhufucdev.me.stub.toCoordinateSystem
 import java.util.concurrent.Executor
 import java.util.function.Consumer
 import kotlin.collections.component1
@@ -235,7 +236,11 @@ class LocationHooker(private val scheduler: XposedScheduler) : YukiBaseHooker() 
             }
                 .hook {
                     replaceAny {
-                        scheduler.location.android(args(0).string(), estimatedSpeed)
+                        scheduler.location.android(
+                            provider = args(0).string(),
+                            speed = estimatedSpeed,
+                            targetCoordinateSystem = CoordinateSystem.WGS84
+                        )
                     }
                 }
 
@@ -246,7 +251,10 @@ class LocationHooker(private val scheduler: XposedScheduler) : YukiBaseHooker() 
             }
                 .hook {
                     replaceAny {
-                        scheduler.location.android(speed = estimatedSpeed)
+                        scheduler.location.android(
+                            speed = estimatedSpeed,
+                            targetCoordinateSystem = CoordinateSystem.WGS84
+                        )
                     }
                 }
 
@@ -336,15 +344,20 @@ class LocationHooker(private val scheduler: XposedScheduler) : YukiBaseHooker() 
                                 ?: LocationManager.GPS_PROVIDER
                         val handler = Handler(Looper.getMainLooper())
                         redirectListener(listener) {
-                            val location = it.android(provider, estimatedSpeed)
+                            val location = it.android(
+                                provider = provider,
+                                speed = estimatedSpeed,
+                                targetCoordinateSystem = CoordinateSystem.WGS84
+                            )
                             handler.post {
                                 listener.onLocationChanged(location)
                             }
                         }
                         listener.onLocationChanged(
                             scheduler.location.android(
-                                provider,
-                                estimatedSpeed
+                                provider = provider,
+                                speed = estimatedSpeed,
+                                targetCoordinateSystem = CoordinateSystem.WGS84
                             )
                         )
                     }
@@ -554,7 +567,11 @@ class LocationHooker(private val scheduler: XposedScheduler) : YukiBaseHooker() 
                         replaceAny {
                             args(4).cast<Consumer<Location>>()
                                 ?.accept(
-                                    scheduler.location.android(args(0).string(), estimatedSpeed)
+                                    scheduler.location.android(
+                                        provider = args(0).string(),
+                                        speed = estimatedSpeed,
+                                        targetCoordinateSystem = CoordinateSystem.WGS84
+                                    )
                                 )
                         }
                     }
@@ -701,7 +718,7 @@ class LocationHooker(private val scheduler: XposedScheduler) : YukiBaseHooker() 
         var succeeded = true
 
         try {
-            classLoader.loadAMapLocation().locationHook()
+            classLoader.loadAMapLocation().locationHook(CoordinateSystem.GCJ02)
 
             classLoader.loadAMapLocation().apply {
                 method {
@@ -767,7 +784,10 @@ class LocationHooker(private val scheduler: XposedScheduler) : YukiBaseHooker() 
                             val handler = Handler(Looper.getMainLooper())
 
                             redirectListener(listener) {
-                                val android = it.android(speed = estimatedSpeed)
+                                val android = it.android(
+                                    speed = estimatedSpeed,
+                                    targetCoordinateSystem = CoordinateSystem.GCJ02
+                                )
                                 // create an AMapLocation instance via reflection
                                 val amap =
                                     locationClass.getConstructor(classOf<Location>())
@@ -818,7 +838,7 @@ class LocationHooker(private val scheduler: XposedScheduler) : YukiBaseHooker() 
         return succeeded
     }
 
-    private fun Class<*>.locationHook() {
+    private fun Class<*>.locationHook(targetCoordinateSystem: CoordinateSystem) {
         method {
             name = "getLatitude"
             emptyParam()
@@ -826,7 +846,7 @@ class LocationHooker(private val scheduler: XposedScheduler) : YukiBaseHooker() 
         }
             .hook {
                 after {
-                    result = scheduler.location.offsetFixed().latitude
+                    result = scheduler.location.toCoordinateSystem(targetCoordinateSystem).latitude
                 }
             }
 
@@ -837,7 +857,7 @@ class LocationHooker(private val scheduler: XposedScheduler) : YukiBaseHooker() 
         }
             .hook {
                 after {
-                    result = scheduler.location.offsetFixed().longitude
+                    result = scheduler.location.toCoordinateSystem(targetCoordinateSystem).longitude
                 }
             }
     }
@@ -845,7 +865,7 @@ class LocationHooker(private val scheduler: XposedScheduler) : YukiBaseHooker() 
     private fun hookLocation() {
         YLog.info(tag = TAG, msg = "-- hook location --")
 
-        classOf<Location>().locationHook()
+        classOf<Location>().locationHook(CoordinateSystem.WGS84)
     }
 
     private fun testProviderTrick() {
