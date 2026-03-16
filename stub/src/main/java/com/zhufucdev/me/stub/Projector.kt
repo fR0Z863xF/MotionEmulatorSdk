@@ -1,8 +1,6 @@
 package com.zhufucdev.me.stub
 
 import com.google.android.gms.maps.model.LatLng
-import com.google.common.cache.CacheBuilder
-import com.google.common.cache.CacheLoader
 import com.google.maps.android.SphericalUtil
 import kotlin.math.*
 
@@ -73,28 +71,21 @@ object MapProjector : Projector {
         return ret
     }
 
-    private val cache =
-        CacheBuilder.newBuilder()
-            .maximumSize(1000)
-            .build(
-                object : CacheLoader<Vector2D, Vector2D>() {
-                    override fun load(key: Vector2D): Vector2D {
-                        val x = key.x
-                        val y = key.y
+    private fun offsetFor(source: Vector2D): Vector2D {
+        val x = source.x
+        val y = source.y
 
-                        if (outOfChina(x, y)) return Vector2D.zero
-                        var dLat = transformLat(y - 105.0, x - 35.0)
-                        var dLon = transformLon(y - 105.0, x - 35.0)
-                        val radLat = x / 180 * pi
-                        var magic = sin(radLat)
-                        magic = 1 - ee * magic * magic
-                        val sqrtMagic = sqrt(magic)
-                        dLat = dLat * 180.0 / (a * (1 - ee) / (magic * sqrtMagic) * pi)
-                        dLon = dLon * 180.0 / (a / sqrtMagic * cos(radLat) * pi)
-                        return Vector2D(dLat, dLon)
-                    }
-                }
-            )
+        if (outOfChina(x, y)) return Vector2D.zero
+        var dLat = transformLat(y - 105.0, x - 35.0)
+        var dLon = transformLon(y - 105.0, x - 35.0)
+        val radLat = x / 180 * pi
+        var magic = sin(radLat)
+        magic = 1 - ee * magic * magic
+        val sqrtMagic = sqrt(magic)
+        dLat = dLat * 180.0 / (a * (1 - ee) / (magic * sqrtMagic) * pi)
+        dLon = dLon * 180.0 / (a / sqrtMagic * cos(radLat) * pi)
+        return Vector2D(dLat, dLon)
+    }
 
     override fun Vector2D.distance(other: Vector2D): Double =
         calculateLineDistance(this, other)
@@ -102,9 +93,9 @@ object MapProjector : Projector {
     override fun Vector2D.distanceIdeal(other: Vector2D): Double =
         SphericalUtil.computeDistanceBetween(LatLng(x, y), LatLng(other.x, other.y))
 
-    override fun Vector2D.toTarget(): Vector2D = this + cache[this]
+    override fun Vector2D.toTarget(): Vector2D = this + offsetFor(this)
 
-    override fun Vector2D.toIdeal(): Vector2D = this - cache[this]
+    override fun Vector2D.toIdeal(): Vector2D = this - offsetFor(this)
 
     /* Decompiled code which nobody cares */
     private fun calculateLineDistance(var0: Vector2D, var1: Vector2D): Double {

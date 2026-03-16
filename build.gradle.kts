@@ -8,7 +8,7 @@ plugins {
 }
 
 group = "com.zhufucdev.me"
-version = "1.1.12b"
+version = "1.1.13b"
 
 nexusPublishing {
     repositories {
